@@ -1,0 +1,81 @@
+version: '3.8'
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: streaming_rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - streaming_network
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: streaming_postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - streaming_network
+
+  producer:
+    build:
+      context: ./producer
+    container_name: streaming_producer
+    env_file:
+      - .env
+    environment:
+      # Override broker host to use container name inside docker network
+      RABBITMQ_HOST: rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - streaming_network
+
+  consumer:
+    build:
+      context: ./consumer
+    container_name: streaming_consumer
+    env_file:
+      - .env
+    environment:
+      # Override broker/db hosts to use container names inside docker network
+      RABBITMQ_HOST: rabbitmq
+      DB_HOST: postgres
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - streaming_network
+
+networks:
+  streaming_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
